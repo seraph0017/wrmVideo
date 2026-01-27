@@ -56,9 +56,63 @@ def clean_text_for_tts(text):
     
     return text
 
+def _convert_xml_to_json(content):
+    """
+    将XML格式内容转换为JSON对象 (仅提取解说内容所需结构)
+    
+    Args:
+        content: XML格式的字符串内容
+        
+    Returns:
+        dict: 转换后的JSON对象
+    """
+    data = {"scenes": []}
+    
+    try:
+        import re
+        
+        # 尝试提取所有场景
+        # 注意：这里假设XML结构是 <场景>...</场景>
+        scene_matches = re.findall(r'<场景>(.*?)</场景>', content, re.DOTALL)
+        
+        if scene_matches:
+            for scene_content in scene_matches:
+                scene = {"closeups": []}
+                
+                # 在场景中提取分镜
+                # 注意：这里假设XML结构是 <分镜>...</分镜>
+                closeup_matches = re.findall(r'<分镜>(.*?)</分镜>', scene_content, re.DOTALL)
+                
+                for closeup_content in closeup_matches:
+                    closeup = {}
+                    # 提取解说内容
+                    narration_match = re.search(r'<解说内容>(.*?)</解说内容>', closeup_content, re.DOTALL)
+                    if narration_match:
+                        closeup["narration"] = narration_match.group(1).strip()
+                        # 只有当有解说内容时才添加
+                        scene["closeups"].append(closeup)
+                
+                if scene["closeups"]:
+                    data["scenes"].append(scene)
+        
+        # 如果通过标准结构没有提取到数据（可能是旧的扁平格式），尝试直接提取所有解说内容
+        if not data["scenes"]:
+            narration_matches = re.findall(r'<解说内容>(.*?)</解说内容>', content, re.DOTALL)
+            if narration_matches:
+                # 创建一个虚拟场景包含所有解说
+                scene = {"closeups": []}
+                for narration in narration_matches:
+                    scene["closeups"].append({"narration": narration.strip()})
+                data["scenes"].append(scene)
+                
+        return data
+    except Exception as e:
+        print(f"XML转JSON失败: {e}")
+        return {"scenes": []}
+
 def extract_narration_content(narration_file_path):
     """
-    从narration.txt文件中提取解说内容
+    从narration.txt文件中提取解说内容 (JSON模式)
     
     Args:
         narration_file_path: narration.txt文件路径
@@ -76,41 +130,38 @@ def extract_narration_content(narration_file_path):
         with open(narration_file_path, 'r', encoding='utf-8') as f:
             content = f.read()
         
-        # 调试：检查是否包含解说内容标签
-        if '<解说内容>' in content:
-            print(f"调试：文件中包含<解说内容>标签")
-        else:
-            print(f"调试：文件中不包含<解说内容>标签")
-        
-        # 调试：查找第一个解说内容标签的位置
-        start_pos = content.find('<解说内容>')
-        if start_pos != -1:
-            end_pos = content.find('</解说内容>', start_pos)
-            if end_pos != -1:
-                first_content = content[start_pos:end_pos+6]
-                print(f"调试：第一个解说内容标签: {first_content}")
-                # 检查标签内容的字符编码
-                inner_content = content[start_pos+5:end_pos]
-                print(f"调试：标签内容长度: {len(inner_content)}")
-                print(f"调试：标签内容前100字符: {repr(inner_content[:100])}")
-            else:
-                print(f"调试：找到开始标签但未找到结束标签")
-        else:
-            print(f"调试：未找到开始标签")
-        
-        # 使用正则表达式提取所有<解说内容>标签中的内容
-        # 注意：文件中的解说内容标签没有结束标签，内容直接跟在开始标签后面直到下一个标签
-        narration_matches = re.findall(r'<解说内容>([^<]+)', content, re.DOTALL)
-        
-        print(f"调试：正则匹配结果数量: {len(narration_matches)}")
-        if narration_matches:
-            print(f"调试：第一个匹配结果: {narration_matches[0][:100]}")
-        
-        for narration in narration_matches:
-            # 清理文本，移除多余的空白字符
-            clean_narration = narration.strip()
-            if clean_narration:
-                narration_contents.append(clean_narration)
+        # 尝试解析JSON
+        data = None
+        try:
+            data = json.loads(content)
+        except json.JSONDecodeError:
+            # 如果不是JSON，可能是旧格式或包含JSON markdown块
+            import re
+            json_match = re.search(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+            if json_match:
+                try:
+                    data = json.loads(json_match.group(1))
+                except json.JSONDecodeError:
+                    pass
+            
+            if data is None:
+                # 兼容旧的XML格式，转换为JSON结构
+                if '<解说内容>' in content:
+                    print(f"提示: 检测到旧版XML格式，尝试转换为JSON结构")
+                    data = _convert_xml_to_json(content)
+                else:
+                    print(f"警告: 无法解析文件内容: {narration_file_path}")
+                    return narration_contents
+
+        # 从JSON结构中提取解说内容
+        if data:
+            scenes = data.get('scenes', [])
+            for scene in scenes:
+                closeups = scene.get('closeups', [])
+                for closeup in closeups:
+                    narration = closeup.get('narration', '').strip()
+                    if narration:
+                        narration_contents.append(narration)
         
         print(f"从 {narration_file_path} 中提取到 {len(narration_contents)} 段解说内容")
         return narration_contents

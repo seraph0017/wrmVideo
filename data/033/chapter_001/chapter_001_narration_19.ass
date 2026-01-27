@@ -1,0 +1,24 @@
+[Script Info]
+Title: chapter_001 Narration 19 Subtitle
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.601
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Microsoft YaHei,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,427,1
+Style: Highlight,Microsoft YaHei,36,&H0000FFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,2,2,10,10,427,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.02,0:00:00.46,Default,,0,0,0,,回到家
+Dialogue: 0,0:00:00.96,0:00:02.62,Default,,0,0,0,,{\c&H0000FFFF&\b1}林婉婉{\c&H00FFFFFF&\b0}穿着睡裙在洗漱
+Dialogue: 0,0:00:03.14,0:00:04.87,Default,,0,0,0,,听到开门声吓得牙刷掉在
+Dialogue: 0,0:00:04.87,0:00:05.19,Default,,0,0,0,,地上
+Dialogue: 0,0:00:05.72,0:00:06.49,Default,,0,0,0,,看到陈树立
+Dialogue: 0,0:00:06.82,0:00:07.93,Default,,0,0,0,,她慌乱解释身上的
+Dialogue: 0,0:00:07.93,0:00:09.37,Default,,0,0,0,,痕迹是运动碰伤
+Dialogue: 0,0:00:09.76,0:00:10.85,Default,,0,0,0,,伸手想拉他

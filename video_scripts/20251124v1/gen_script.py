@@ -363,7 +363,7 @@ class ScriptGeneratorV2:
             total_chapters: 总章节数
             
         Returns:
-            str: 生成的解说文案
+            str: 生成的解说文案 (JSON字符串)
         """
         try:
             # 使用Jinja2模板生成提示词
@@ -394,8 +394,22 @@ class ScriptGeneratorV2:
                     temperature=0.7
                 )
             
-            narration = response.choices[0].message.content.strip()
-            return narration
+            content = response.choices[0].message.content.strip()
+            
+            # 尝试提取JSON
+            # 有时候LLM会把JSON放在```json ... ```中
+            if "```json" in content:
+                import re
+                match = re.search(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+                if match:
+                    content = match.group(1)
+            elif "```" in content:
+                 import re
+                 match = re.search(r'```\s*(.*?)\s*```', content, re.DOTALL)
+                 if match:
+                     content = match.group(1)
+            
+            return content
             
         except Exception as e:
             print(f"生成第{chapter_num}章解说时出错：{e}")
@@ -403,11 +417,11 @@ class ScriptGeneratorV2:
     
     def validate_narration_content(self, narration: str, min_length: int = 1100, max_length: int = 1300) -> Tuple[bool, str]:
         """
-        验证解说内容的质量（检查字数、自动修复XML标签闭合、移除不需要的标签、内容审查）
+        验证解说内容的质量（检查JSON结构、字数限制、内容审查）
         
         Args:
-            narration: 完整的narration内容
-            min_length: 解说文本的最小长度
+            narration: 完整的narration内容 (JSON字符串)
+            min_length: 解说文本的最小长度 (保留参数但不强制总字数，主要关注单句字数)
             max_length: 解说文本的最大长度
             
         Returns:
@@ -416,134 +430,110 @@ class ScriptGeneratorV2:
         if not narration or not narration.strip():
             return False, "解说内容为空"
         
-        narration = narration.strip()
-        
-        # 检查并移除不需要的标签
-        cleaned_narration = self._remove_unwanted_tags(narration)
-        
-        # 内容审查 - 极度宽松模式（基本不进行审查）
         try:
-            is_content_safe, content_issues = self.content_filter.check_content(cleaned_narration)
+            data = json.loads(narration)
+        except json.JSONDecodeError as e:
+            return False, f"JSON解析失败: {e}"
+            
+        # 验证基本结构
+        # 宽松验证：只检查 scenes 是否存在，其他字段如果是必要的但缺失，则自动补充默认值
+        if 'scenes' not in data:
+            return False, "缺少必要字段: scenes"
+            
+        # 自动补充 chapter_title
+        if 'chapter_title' not in data:
+            print("提示：缺少 chapter_title 字段，自动补充")
+            data['chapter_title'] = f"第{data.get('chapter_num', '未知')}章"
+            
+        # 自动补充 chapter_style
+        if 'chapter_style' not in data:
+            print("提示：缺少 chapter_style 字段，自动补充")
+            data['chapter_style'] = "通用"
+            
+        # 自动补充 characters
+        if 'characters' not in data:
+            print("提示：缺少 characters 字段，自动补充")
+            data['characters'] = []
+        
+        # 验证场景
+        scenes = data.get('scenes', [])
+        if not scenes:
+            return False, "没有场景数据"
+            
+        # 验证每个场景
+        expected_explanations = 21 # 7个分镜 * 3个特写
+        total_explanations = 0
+        
+        for i, scene in enumerate(scenes):
+            # 自动补充 scene_id
+            if 'scene_id' not in scene:
+                # 尝试从 scene_num 获取
+                if 'scene_num' in scene:
+                    scene['scene_id'] = scene['scene_num']
+                    print(f"提示：场景 {i+1} 缺少 scene_id，使用 scene_num ({scene['scene_num']}) 填充")
+                else:
+                    scene['scene_id'] = i + 1
+                    print(f"提示：场景 {i+1} 缺少 scene_id，使用索引 ({i+1}) 填充")
+            
+            closeups = scene.get('closeups', [])
+            if not closeups:
+                return False, f"场景 {i+1} (ID: {scene.get('scene_id')}) 没有特写数据"
+                
+            for j, closeup in enumerate(closeups):
+                total_explanations += 1
+                narration_text = closeup.get('narration', '').strip()
+                video_prompt = closeup.get('video_prompt', '').strip()
+                
+                if not narration_text:
+                    return False, f"场景 {i+1} 特写 {j+1} 缺少解说内容"
+                if not video_prompt:
+                    return False, f"场景 {i+1} 特写 {j+1} 缺少视频prompt"
+                    
+                # 验证字数
+                length = len(narration_text)
+                if length > 55:
+                    return False, f"场景 {i+1} 特写 {j+1} 解说内容超过55字限制 ({length}字): {narration_text[:20]}..."
+                elif length > 40:
+                    print(f"提示：场景 {i+1} 特写 {j+1} 解说内容超过40字 ({length}字)，但未超过55字上限，允许通过")
+
+        # 验证特写数量
+        if total_explanations != expected_explanations:
+            print(f"提示：解说内容数量不正确，期望{expected_explanations}个，实际{total_explanations}个，但继续生成")
+
+        # 内容审查
+        # 将所有解说内容拼接后进行审查
+        all_narration_text = ""
+        for scene in scenes:
+            for closeup in scene.get('closeups', []):
+                all_narration_text += closeup.get('narration', '') + "\n"
+                
+        try:
+            is_content_safe, content_issues = self.content_filter.check_content(all_narration_text)
             if not is_content_safe:
                 print(f"提示：检测到敏感内容: {'; '.join(content_issues)}，但继续生成")
-                # 不进行自动过滤，直接使用原内容
         except Exception as e:
             print(f"提示：内容审查过程中出现异常，跳过审查 - {e}")
-        
-        # 提取所有<解说内容>标签内的文本进行字数统计（新格式：每个特写包含独立解说）
-        import re
-        explanation_pattern = r'<解说内容>(.*?)</解说内容>'
-        explanation_matches = re.findall(explanation_pattern, cleaned_narration, re.DOTALL)
-        
-        if not explanation_matches:
-            return False, "未找到解说内容标签"
-        
-        # 验证每个解说内容的字数（强制要求：每个不超过55字）
-        for i, explanation in enumerate(explanation_matches):
-            length = len(explanation.strip())
-            if length > 55:
-                return False, f"第 {i+1} 个解说内容超过55字限制 ({length}字): {explanation.strip()[:20]}..."
-            elif length > 40:
-                print(f"提示：第 {i+1} 个解说内容超过40字 ({length}字)，但未超过55字上限，允许通过")
-        
-        # 验证视频prompt是否存在且数量匹配
-        video_prompt_pattern = r'<视频prompt>(.*?)</视频prompt>'
-        video_prompt_matches = re.findall(video_prompt_pattern, cleaned_narration, re.DOTALL)
-        
-        if len(video_prompt_matches) != len(explanation_matches):
-            return False, f"视频prompt数量 ({len(video_prompt_matches)}) 与解说内容数量 ({len(explanation_matches)}) 不匹配"
-        
-        # 计算所有解说内容的总字数（新格式：30个特写的解说内容）
-        total_explanation_text = ''.join(explanation_matches)
-        explanation_length = len(total_explanation_text.strip())
-        
-        # 验证特写数量（7个分镜各3个特写=21个解说内容）
-        expected_explanations = 21
-        if len(explanation_matches) != expected_explanations:
-            print(f"提示：解说内容数量不正确，期望{expected_explanations}个，实际{len(explanation_matches)}个，但继续生成")
-        
-        # 验证图片特写是否为单人画面（仅提示，不强制重新生成）
-        try:
-            single_person_valid, single_person_error = self._validate_single_person_closeups(cleaned_narration)
-            if not single_person_valid:
-                print(f"警告：检测到多人特写描述 - {single_person_error}")
-                # 不返回错误，仅记录警告
-        except Exception as e:
-            print(f"警告：特写验证过程中出现异常，跳过验证 - {e}")
-            # 验证异常不影响生成流程
-        
-        # 角色一致性验证已移除
-        
-        # 自动修复XML标签闭合
-        fixed_narration = self._fix_xml_tags(cleaned_narration)
-        
-        return True, fixed_narration
-    
+            
+        # 验证单人特写
+        is_single_person, error_msg = self._validate_single_person_closeups(data)
+        if not is_single_person:
+            print(f"提示：单人特写验证失败: {error_msg}，但继续生成")
+
+        # 返回格式化的JSON字符串（确保缩进美观）
+        return True, json.dumps(data, ensure_ascii=False, indent=2)
+
     def _remove_unwanted_tags(self, content: str) -> str:
         """
-        移除不需要的标签
-        
-        Args:
-            content: 原始内容
-            
-        Returns:
-            str: 移除不需要标签后的内容
+        移除不需要的标签 - 在JSON模式下可能不再需要，保留为空函数以兼容接口
         """
-        import re
-        
-        # 定义需要移除的标签列表
-        unwanted_tags = [
-            '角色编号', '角色类型', '风格', '文化', '气质'
-        ]
-        
-        cleaned_content = content
-        removed_tags = []
-        
-        # 移除不需要的标签及其内容
-        for tag in unwanted_tags:
-            # 匹配开始和结束标签之间的内容
-            pattern = f'<{tag}>.*?</{tag}>'
-            matches = re.findall(pattern, cleaned_content, re.DOTALL)
-            if matches:
-                removed_tags.extend([tag] * len(matches))
-                cleaned_content = re.sub(pattern, '', cleaned_content, flags=re.DOTALL)
-            
-            # 移除单独的开始标签（如果存在）
-            single_tag_pattern = f'<{tag}>'
-            if re.search(single_tag_pattern, cleaned_content):
-                removed_tags.append(f'{tag}(单标签)')
-                cleaned_content = re.sub(single_tag_pattern, '', cleaned_content)
-            
-            # 移除单独的结束标签（如果存在）
-            end_tag_pattern = f'</{tag}>'
-            if re.search(end_tag_pattern, cleaned_content):
-                removed_tags.append(f'{tag}(结束标签)')
-                cleaned_content = re.sub(end_tag_pattern, '', cleaned_content)
-        
-        # 如果移除了标签，输出日志
-        if removed_tags:
-            print(f"自动移除不需要的标签：{', '.join(removed_tags)}")
-        
-        # 清理多余的空行
-        cleaned_content = re.sub(r'\n\s*\n', '\n', cleaned_content)
-        
-        return cleaned_content.strip()
-    
+        return content
+
     def _fix_xml_tags(self, content: str) -> str:
         """
-        自动修复XML标签闭合问题
-        
-        Args:
-            content: 原始内容
-            
-        Returns:
-            str: 修复后的内容
+        自动修复XML标签闭合问题 - JSON模式下不再需要
         """
-        import re
-        
-        # 查找所有开始标签
-        open_tags = re.findall(r'<([^/\s>]+)[^>]*>', content)
-        # 查找所有结束标签
+        return content
+
         close_tags = re.findall(r'</([^\s>]+)>', content)
         
         # 找出未闭合的标签
@@ -561,26 +551,20 @@ class ScriptGeneratorV2:
         
         return fixed_content
     
-    def _validate_single_person_closeups(self, content: str) -> Tuple[bool, str]:
+    def _validate_single_person_closeups(self, data: Dict) -> Tuple[bool, str]:
         """
         验证图片特写是否为单人画面，并检查特写与解说内容的对应关系
         
         Args:
-            content: 解说内容
+            data: 解析后的JSON数据
             
         Returns:
             Tuple[bool, str]: (是否有效, 错误信息)
         """
-        import re
+        scenes = data.get('scenes', [])
+        if not scenes:
+            return False, "没有场景数据"
         
-        # 查找所有图片prompt内容
-        prompt_pattern = r'<图片prompt>(.*?)</图片prompt>'
-        prompt_matches = re.findall(prompt_pattern, content, re.DOTALL)
-        
-        if not prompt_matches:
-            return False, "未找到图片prompt标签"
-        
-        # 检查每个图片prompt是否包含多人描述
         multi_person_keywords = [
             '两人', '三人', '多人', '一群人', '众人', '大家', '他们', '她们',
             '两个人', '三个人', '几个人', '所有人', '人群', '一对', '夫妻',
@@ -589,92 +573,63 @@ class ScriptGeneratorV2:
             '相视', '对视', '面对面', '并肩', '携手', '拥抱', '依偎'
         ]
         
-        # 提取所有解说内容用于对应关系验证
-        explanation_pattern = r'<解说内容>(.*?)</解说内容>'
-        explanation_matches = re.findall(explanation_pattern, content, re.DOTALL)
+        import re
+        number_person_pattern = r'[二三四五六七八九十\d]+[个]?人'
+        plural_pronouns = ['他们的', '她们的', '大家的', '众人的', '人们的']
         
-        # 按分镜组织特写和解说内容
-        scene_pattern = r'<分镜(\d+)>(.*?)</分镜\d+>'
-        scene_matches = re.findall(scene_pattern, content, re.DOTALL)
-        
-        for scene_num, scene_content in scene_matches:
-            # 提取该分镜的解说内容
-            scene_explanation_match = re.search(r'<解说内容>(.*?)</解说内容>', scene_content, re.DOTALL)
-            if not scene_explanation_match:
-                continue
+        for i, scene in enumerate(scenes):
+            scene_id = scene.get('scene_id', i+1)
+            closeups = scene.get('closeups', [])
+            
+            for j, closeup in enumerate(closeups):
+                prompt_text = closeup.get('video_prompt', '').strip()
+                narration_text = closeup.get('narration', '').strip()
                 
-            scene_explanation = scene_explanation_match.group(1).strip()
-            
-            # 提取该分镜的所有特写
-            scene_prompts = re.findall(r'<图片prompt>(.*?)</图片prompt>', scene_content, re.DOTALL)
-            
-            if len(scene_prompts) != 3:
-                return False, f"分镜{scene_num}的特写数量不正确，应该有3个特写，实际有{len(scene_prompts)}个"
-            
-            # 验证每个特写的内容
-            for prompt_idx, prompt in enumerate(scene_prompts, 1):
-                prompt_text = prompt.strip().lower()
-                
-                # 检查是否包含多人关键词
+                # 1. 检查关键词
                 for keyword in multi_person_keywords:
                     if keyword in prompt_text:
-                        return False, f"分镜{scene_num}第{prompt_idx}个特写包含多人描述关键词：'{keyword}'，每个特写必须只有一个人物"
+                        return False, f"分镜{scene_id}特写{j+1}包含多人描述关键词 '{keyword}': {prompt_text}"
                 
-                # 检查是否包含数字+人的模式
-                number_person_pattern = r'[二三四五六七八九十\d]+[个]?人'
+                # 2. 检查数量词+人物
                 if re.search(number_person_pattern, prompt_text):
                     match = re.search(number_person_pattern, prompt_text)
-                    return False, f"分镜{scene_num}第{prompt_idx}个特写包含多人数量描述：'{match.group()}'，每个特写必须只有一个人物"
+                    return False, f"分镜{scene_id}特写{j+1}包含多人数量描述 '{match.group()}': {prompt_text}"
                 
-                # 检查是否包含复数人称代词
-                plural_pronouns = ['他们的', '她们的', '大家的', '众人的', '人们的']
+                # 3. 检查复数代词
                 for pronoun in plural_pronouns:
                     if pronoun in prompt_text:
-                        return False, f"分镜{scene_num}第{prompt_idx}个特写包含复数人称代词：'{pronoun}'，每个特写必须只有一个人物"
-            
-            # 验证特写与解说内容的对应关系（基础检查）
-            self._validate_closeup_content_correspondence(scene_num, scene_explanation, scene_prompts)
-        
-        return True, ""
+                        return False, f"分镜{scene_id}特写{j+1}包含复数代词 '{pronoun}': {prompt_text}"
+                
+                # 验证特写与解说内容的对应关系
+                self._validate_closeup_content_correspondence(scene_id, narration_text, prompt_text, j+1)
+                
+        return True, "验证通过"
     
-    def _validate_closeup_content_correspondence(self, scene_num: str, explanation: str, prompts: List[str]) -> None:
+    def _validate_closeup_content_correspondence(self, scene_id: str, narration: str, prompt: str, closeup_idx: int) -> None:
         """
         验证特写与解说内容的对应关系（基础检查）
         
         Args:
-            scene_num: 分镜编号
-            explanation: 解说内容
-            prompts: 图片特写描述列表
+            scene_id: 分镜编号
+            narration: 解说内容
+            prompt: 图片特写描述
+            closeup_idx: 特写索引
         """
-        # 将解说内容分为三个部分
-        explanation_length = len(explanation)
-        part1_end = explanation_length // 3
-        part2_end = explanation_length * 2 // 3
-        
-        explanation_part1 = explanation[:part1_end]
-        explanation_part2 = explanation[part1_end:part2_end]
-        explanation_part3 = explanation[part2_end:]
-        
         # 提取关键词进行基础匹配验证
-        parts = [explanation_part1, explanation_part2, explanation_part3]
+        action_keywords = self._extract_action_keywords(narration)
+        emotion_keywords = self._extract_emotion_keywords(narration)
         
-        for i, (part, prompt) in enumerate(zip(parts, prompts), 1):
-            # 提取解说内容中的关键动作词和情感词
-            action_keywords = self._extract_action_keywords(part)
-            emotion_keywords = self._extract_emotion_keywords(part)
-            
-            # 检查特写描述是否包含相应的关键词
-            prompt_lower = prompt.lower()
-            
-            # 记录匹配情况（仅作为警告，不强制失败）
-            action_matches = any(keyword in prompt_lower for keyword in action_keywords)
-            emotion_matches = any(keyword in prompt_lower for keyword in emotion_keywords)
-            
-            if not action_matches and action_keywords:
-                print(f"警告：分镜{scene_num}特写{i}可能与解说内容第{i}部分的动作描述不够匹配")
-            
-            if not emotion_matches and emotion_keywords:
-                print(f"警告：分镜{scene_num}特写{i}可能与解说内容第{i}部分的情感描述不够匹配")
+        prompt_lower = prompt.lower()
+        
+        # 记录匹配情况（仅作为警告，不强制失败）
+        action_matches = any(keyword in prompt_lower for keyword in action_keywords)
+        emotion_matches = any(keyword in prompt_lower for keyword in emotion_keywords)
+        
+        if not action_matches and action_keywords:
+            print(f"警告：分镜{scene_id}特写{closeup_idx}可能与解说内容的动作描述不够匹配")
+        
+        if not emotion_matches and emotion_keywords:
+            print(f"警告：分镜{scene_id}特写{closeup_idx}可能与解说内容的情感描述不够匹配")
     
     def _extract_action_keywords(self, text: str) -> List[str]:
         """

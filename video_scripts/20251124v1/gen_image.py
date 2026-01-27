@@ -60,139 +60,199 @@ logger = logging.getLogger(__name__)
 
 
 class NarrationParser:
-    """narration.txt文件解析器（复用v3逻辑）"""
+    """narration.txt文件解析器（JSON模式）"""
 
     def __init__(self, narration_file: str):
         self.narration_file = narration_file
         self.characters: Dict[str, Dict] = {}
         self.scenes: List[Dict] = []
+        self.data = None
+        self._load_data()
 
-    def parse_characters(self) -> Dict[str, Dict]:
+    def _load_data(self):
         try:
             with open(self.narration_file, 'r', encoding='utf-8') as f:
                 content = f.read()
+            # 尝试解析JSON
+            try:
+                self.data = json.loads(content)
+            except json.JSONDecodeError:
+                # 如果不是JSON，可能是旧格式或包含JSON markdown块
+                import re
+                json_match = re.search(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+                if json_match:
+                    try:
+                        self.data = json.loads(json_match.group(1))
+                    except json.JSONDecodeError:
+                        logger.warning("Markdown块中的JSON格式无效，尝试XML回退")
+                        self.data = self._convert_xml_to_json(content)
+                else:
+                    logger.warning("文件内容不是有效的JSON格式，尝试XML回退")
+                    self.data = self._convert_xml_to_json(content)
+        except Exception as e:
+            logger.error(f"读取或解析narration文件失败: {e}")
+            self.data = {}
 
-            character_pattern = r'<角色\d+>(.*?)</角色\d+>'
-            character_matches = re.findall(character_pattern, content, re.DOTALL)
+    def _convert_xml_to_json(self, content: str) -> Dict:
+        """将XML格式内容转换为JSON对象 (回退兼容)"""
+        try:
+            data = {}
+            
+            # 1. Header
+            style_match = re.search(r'<章节风格>(.*?)</章节风格>', content)
+            art_match = re.search(r'<绘画风格>(.*?)</绘画风格>', content)
+            if style_match: data['chapter_style'] = style_match.group(1).strip()
+            if art_match: data['art_style'] = art_match.group(1).strip()
+            
+            # 2. Characters
+            characters = []
+            char_block_match = re.search(r'<出镜人物>(.*?)</出镜人物>', content, re.DOTALL)
+            if char_block_match:
+                char_block = char_block_match.group(1)
+                role_matches = re.finditer(r'<角色(\d+)>(.*?)</角色\1>', char_block, re.DOTALL)
+                for match in role_matches:
+                    role_content = match.group(2)
+                    char_data = {}
+                    
+                    name_match = re.search(r'<姓名>(.*?)</姓名>', role_content)
+                    if name_match: char_data['name'] = name_match.group(1).strip()
+                    
+                    role_type_match = re.search(r'<角色类型>(.*?)</角色类型>', role_content)
+                    if role_type_match: char_data['role_type'] = role_type_match.group(1).strip()
+                    
+                    gender_match = re.search(r'<性别>(.*?)</性别>', role_content)
+                    if gender_match: char_data['gender'] = gender_match.group(1).strip()
+                    
+                    age_match = re.search(r'<年龄段>(.*?)</年龄段>', role_content)
+                    if age_match: char_data['age_group'] = age_match.group(1).strip()
+                    
+                    # Appearance
+                    app_match = re.search(r'<外貌特征>(.*?)</外貌特征>', role_content, re.DOTALL)
+                    if app_match:
+                        app_content = app_match.group(1)
+                        app_data = {}
+                        h_style = re.search(r'<发型>(.*?)</发型>', app_content)
+                        if h_style: app_data['hair_style'] = h_style.group(1).strip()
+                        h_color = re.search(r'<发色>(.*?)</发色>', app_content)
+                        if h_color: app_data['hair_color'] = h_color.group(1).strip()
+                        facial = re.search(r'<面部特征>(.*?)</面部特征>', app_content)
+                        if facial: app_data['face'] = facial.group(1).strip() # 注意：这里用 face 匹配原代码
+                        body = re.search(r'<身材特征>(.*?)</身材特征>', app_content)
+                        if body: app_data['body'] = body.group(1).strip() # 注意：这里用 body 匹配原代码
+                        char_data['appearance'] = app_data
+                    
+                    # Clothing
+                    modern_match = re.search(r'<现代形象>(.*?)</现代形象>', role_content, re.DOTALL)
+                    ancient_match = re.search(r'<古代形象>(.*?)</古代形象>', role_content, re.DOTALL)
+                    
+                    clothing_content = None
+                    if modern_match:
+                        clothing_content = modern_match.group(1)
+                    elif ancient_match:
+                        clothing_content = ancient_match.group(1)
+                    
+                    if clothing_content:
+                        cloth_data = {}
+                        top = re.search(r'<上衣>(.*?)</上衣>', clothing_content)
+                        if top: cloth_data['top'] = top.group(1).strip()
+                        bottom = re.search(r'<下装>(.*?)</下装>', clothing_content)
+                        if bottom: cloth_data['bottom'] = bottom.group(1).strip()
+                        acc = re.search(r'<配饰>(.*?)</配饰>', clothing_content)
+                        if acc: cloth_data['accessory'] = acc.group(1).strip() # 注意：这里用 accessory 匹配原代码
+                        char_data['clothing'] = cloth_data # 注意：这里用 clothing 匹配原代码
+                    
+                    characters.append(char_data)
+            
+            data['characters'] = characters
+            
+            # 3. Scenes
+            scenes = []
+            scene_matches = re.finditer(r'<分镜(\d+)>(.*?)</分镜\1>', content, re.DOTALL)
+            for match in scene_matches:
+                try:
+                    scene_id = int(match.group(1))
+                except ValueError:
+                    continue
+                scene_content = match.group(2)
+                scene_data = {'scene_id': scene_id, 'closeups': []}
+                
+                closeup_matches = re.finditer(r'<图片特写(\d+)>(.*?)</图片特写\1>', scene_content, re.DOTALL)
+                for c_match in closeup_matches:
+                    c_content = c_match.group(2)
+                    closeup_data = {}
+                    
+                    char_info_match = re.search(r'<特写人物>(.*?)</特写人物>', c_content, re.DOTALL)
+                    if char_info_match:
+                        char_info = char_info_match.group(1)
+                        c_name = re.search(r'<角色姓名>(.*?)</角色姓名>', char_info)
+                        if c_name: closeup_data['character'] = c_name.group(1).strip() # 注意：这里用 character 匹配原代码
+                    
+                    narration = re.search(r'<解说内容>(.*?)</解说内容>', c_content)
+                    if narration: closeup_data['narration'] = narration.group(1).strip()
+                    
+                    img_prompt = re.search(r'<图片prompt>(.*?)</图片prompt>', c_content)
+                    if img_prompt: closeup_data['image_prompt'] = img_prompt.group(1).strip()
+                    
+                    vid_prompt = re.search(r'<视频prompt>(.*?)</视频prompt>', c_content)
+                    if vid_prompt: closeup_data['video_prompt'] = vid_prompt.group(1).strip()
+                    elif 'image_prompt' in closeup_data:
+                         closeup_data['video_prompt'] = closeup_data['image_prompt']
+                    
+                    scene_data['closeups'].append(closeup_data)
+                
+                scenes.append(scene_data)
+            
+            data['scenes'] = scenes
+            
+            if not data['scenes'] and not data['characters']:
+                logger.warning("XML转换未能提取到有效数据")
+                return {}
+                
+            logger.info("XML转换为JSON成功")
+            return data
+            
+        except Exception as e:
+            logger.error(f"XML转换JSON失败: {e}")
+            return {}
 
-            for match in character_matches:
-                character_info = self._parse_single_character(match)
-                if character_info and 'name' in character_info:
-                    self.characters[character_info['name']] = character_info
-
+    def parse_characters(self) -> Dict[str, Dict]:
+        if not self.data:
+            return {}
+        
+        try:
+            characters_list = self.data.get('characters', [])
+            for char in characters_list:
+                if 'name' in char:
+                    self.characters[char['name']] = char
+            
             logger.info(f"解析到 {len(self.characters)} 个角色")
             return self.characters
         except Exception as e:
             logger.error(f"解析角色信息失败: {e}")
             return {}
 
-    def _parse_single_character(self, character_text: str) -> Optional[Dict]:
-        try:
-            character_info: Dict[str, str] = {}
-
-            name_match = re.search(r'<姓名>(.*?)</姓名>', character_text, re.DOTALL)
-            if name_match:
-                name_content = name_match.group(1).strip()
-                nested_name_match = re.search(r'<角色姓名>(.*?)</角色姓名>', name_content)
-                if nested_name_match:
-                    character_info['name'] = nested_name_match.group(1).strip()
-                else:
-                    character_info['name'] = name_content
-
-            gender_match = re.search(r'<性别>(.*?)</性别>', character_text)
-            if gender_match:
-                character_info['gender'] = gender_match.group(1).strip()
-
-            age_match = re.search(r'<年龄段>(.*?)</年龄段>', character_text)
-            if age_match:
-                character_info['age'] = age_match.group(1).strip()
-
-            appearance_match = re.search(r'<外貌特征>(.*?)</外貌特征>', character_text, re.DOTALL)
-            if appearance_match:
-                appearance_text = appearance_match.group(1)
-                character_info['appearance'] = self._parse_appearance(appearance_text)
-
-            clothing_match = re.search(r'<服装风格>(.*?)</服装风格>', character_text, re.DOTALL)
-            if clothing_match:
-                clothing_text = clothing_match.group(1)
-                character_info['clothing'] = self._parse_clothing(clothing_text)
-
-            return character_info
-        except Exception as e:
-            logger.error(f"解析单个角色信息失败: {e}")
-            return None
-
-    def _parse_appearance(self, appearance_text: str) -> Dict:
-        appearance: Dict[str, str] = {}
-        hair_style_match = re.search(r'<发型>(.*?)</发型>', appearance_text)
-        if hair_style_match:
-            appearance['hair_style'] = hair_style_match.group(1).strip()
-        hair_color_match = re.search(r'<发色>(.*?)</发色>', appearance_text)
-        if hair_color_match:
-            appearance['hair_color'] = hair_color_match.group(1).strip()
-        face_match = re.search(r'<面部特征>(.*?)</面部特征>', appearance_text)
-        if face_match:
-            appearance['face'] = face_match.group(1).strip()
-        body_match = re.search(r'<身材特征>(.*?)</身材特征>', appearance_text)
-        if body_match:
-            appearance['body'] = body_match.group(1).strip()
-        return appearance
-
-    def _parse_clothing(self, clothing_text: str) -> Dict:
-        clothing: Dict[str, str] = {}
-        top_match = re.search(r'<上衣>(.*?)</上衣>', clothing_text)
-        if top_match:
-            clothing['top'] = top_match.group(1).strip()
-        bottom_match = re.search(r'<下装>(.*?)</下装>', clothing_text)
-        if bottom_match:
-            clothing['bottom'] = bottom_match.group(1).strip()
-        accessory_match = re.search(r'<配饰>(.*?)</配饰>', clothing_text)
-        if accessory_match:
-            clothing['accessory'] = accessory_match.group(1).strip()
-        return clothing
-
     def parse_scenes(self) -> List[Dict]:
+        if not self.data:
+            return []
+            
         try:
-            with open(self.narration_file, 'r', encoding='utf-8') as f:
-                content = f.read()
-
-            scene_pattern = r'<分镜\d+>(.*?)</分镜\d+>'
-            scene_matches = re.findall(scene_pattern, content, re.DOTALL)
-            for scene_match in scene_matches:
-                scene_shots = self._parse_scene_shots(scene_match)
-                self.scenes.extend(scene_shots)
+            scenes_list = self.data.get('scenes', [])
+            for scene in scenes_list:
+                closeups = scene.get('closeups', [])
+                for closeup in closeups:
+                    # 构造镜头信息，保持与原有接口一致
+                    shot_info = {
+                        'character': closeup.get('character', ''),
+                        'narration': closeup.get('narration', ''),
+                        'scene_prompt': closeup.get('video_prompt', '')
+                    }
+                    self.scenes.append(shot_info)
+            
             logger.info(f"解析到 {len(self.scenes)} 个场景镜头")
             return self.scenes
         except Exception as e:
             logger.error(f"解析场景信息失败: {e}")
             return []
-
-    def _parse_scene_shots(self, scene_text: str) -> List[Dict]:
-        shots: List[Dict] = []
-        shot_pattern = r'<图片特写\d+>(.*?)</图片特写\d+>'
-        shot_matches = re.findall(shot_pattern, scene_text, re.DOTALL)
-        for shot_match in shot_matches:
-            shot_info = self._parse_single_shot(shot_match)
-            if shot_info:
-                shots.append(shot_info)
-        return shots
-
-    def _parse_single_shot(self, shot_text: str) -> Optional[Dict]:
-        try:
-            shot_info: Dict[str, str] = {}
-            character_match = re.search(r'<角色姓名>(.*?)</角色姓名>', shot_text)
-            if character_match:
-                shot_info['character'] = character_match.group(1).strip()
-            narration_match = re.search(r'<解说内容>(.*?)</解说内容>', shot_text)
-            if narration_match:
-                shot_info['narration'] = narration_match.group(1).strip()
-            prompt_match = re.search(r'<图片prompt>(.*?)</图片prompt>', shot_text)
-            if prompt_match:
-                shot_info['scene_prompt'] = prompt_match.group(1).strip()
-            return shot_info
-        except Exception as e:
-            logger.error(f"解析单个镜头信息失败: {e}")
-            return None
 
 
 class ImagePromptBuilder:

@@ -285,7 +285,7 @@ def save_task_info(task_id, task_info, tasks_dir):
 
 def extract_video_prompts(narration_path):
     """
-    从narration文件中提取视频prompt
+    从narration文件中提取视频prompt (支持JSON和XML)
     
     Args:
         narration_path: narration文件路径
@@ -300,6 +300,33 @@ def extract_video_prompts(narration_path):
         with open(narration_path, 'r', encoding='utf-8') as f:
             content = f.read()
             
+        # 尝试解析JSON
+        data = None
+        try:
+            # 检查是否有markdown代码块
+            import re
+            json_match = re.search(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+            if json_match:
+                data = json.loads(json_match.group(1))
+            else:
+                data = json.loads(content)
+        except json.JSONDecodeError:
+            pass
+            
+        if data and isinstance(data, dict):
+            # JSON模式
+            prompts = []
+            scenes = data.get('scenes', [])
+            for scene in scenes:
+                closeups = scene.get('closeups', [])
+                for closeup in closeups:
+                    # 优先使用 video_prompt，如果没有则尝试 image_prompt
+                    prompt = closeup.get('video_prompt') or closeup.get('image_prompt')
+                    if prompt:
+                        prompts.append(prompt.strip())
+            return prompts
+            
+        # 回退到XML正则解析
         import re
         prompts = re.findall(r'<视频prompt>(.*?)</视频prompt>', content, re.DOTALL)
         return [p.strip() for p in prompts]
@@ -425,6 +452,52 @@ def parse_narration_closeups(narration_file_path):
         
         with open(narration_file_path, 'r', encoding='utf-8') as f:
             content = f.read()
+        
+        # 尝试解析JSON
+        try:
+            # 检查是否有markdown代码块
+            import re
+            json_match = re.search(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+            if json_match:
+                json_content = json_match.group(1)
+            else:
+                json_content = content
+                
+            data = json.loads(json_content)
+            
+            if isinstance(data, dict):
+                scenes = data.get('scenes', [])
+                for scene in scenes:
+                    scene_closeups = scene.get('closeups', [])
+                    for closeup in scene_closeups:
+                        character_info = {}
+                        
+                        # 提取角色姓名
+                        if 'character_name' in closeup:
+                            character_info['character_name'] = closeup['character_name'].strip()
+                        
+                        # 提取时代背景
+                        if 'era' in closeup:
+                            era_text = closeup['era'].strip()
+                            if '现代' in era_text or 'Modern' in era_text:
+                                character_info['era'] = 'modern'
+                            elif '古代' in era_text or 'Ancient' in era_text:
+                                character_info['era'] = 'ancient'
+                            else:
+                                character_info['era'] = 'single'
+                        else:
+                            character_info['era'] = 'single'
+                            
+                        if 'character_name' in character_info:
+                            closeups.append(character_info)
+            
+            if closeups:
+                print(f"解析到 {len(closeups)} 个特写人物信息 (JSON)")
+                return closeups
+                
+        except json.JSONDecodeError:
+            # JSON解析失败，尝试回退到Regex解析
+            pass
         
         # 使用正则表达式提取所有特写人物信息
         import re

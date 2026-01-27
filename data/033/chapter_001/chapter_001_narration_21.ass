@@ -1,0 +1,24 @@
+[Script Info]
+Title: chapter_001 Narration 21 Subtitle
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.601
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Microsoft YaHei,36,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,427,1
+Style: Highlight,Microsoft YaHei,36,&H0000FFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,2,2,10,10,427,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.02,0:00:00.80,Default,,0,0,0,,洗完澡出来
+Dialogue: 0,0:00:01.27,0:00:03.39,Default,,0,0,0,,{\c&H0000FFFF&\b1}林婉婉{\c&H00FFFFFF&\b0}穿着那件裙子讨好他
+Dialogue: 0,0:00:03.87,0:00:05.65,Default,,0,0,0,,陈树立看着她虚伪的笑容
+Dialogue: 0,0:00:06.03,0:00:07.59,Default,,0,0,0,,默默用小号发去腹肌照
+Dialogue: 0,0:00:08.04,0:00:09.94,Default,,0,0,0,,收到消息的她瞬间脸红
+Dialogue: 0,0:00:10.38,0:00:12.15,Default,,0,0,0,,借口小姐妹生日要出门
+Dialogue: 0,0:00:12.62,0:00:13.00,Default,,0,0,0,,他知道
+Dialogue: 0,0:00:13.33,0:00:14.37,Default,,0,0,0,,一切都结束了

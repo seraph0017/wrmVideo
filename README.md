@@ -4,6 +4,46 @@
 
 ## ✨ 最新更新
 
+- 🎥 **一站式新版视频合成** (2026-01-24):
+  - **新增脚本**: `gen_new_video.py`
+  - **功能**:
+    - **片段合成**: 将 `gen_new_narration_async.py` 生成的视频片段 + 解说音频 + 字幕合成为带声画的完整片段
+    - **整体合并**: 将所有片段按顺序拼接
+    - **BGM支持**: 自动从 `src/bgm` 随机选择背景音乐并混音（音量 0.1）
+    - **硬件加速**: 支持 macOS VideoToolbox 和 NVIDIA NVENC 加速
+  - **使用方法**: `python gen_new_video.py data/xxx`
+  - **前置条件**: 需先运行 `gen_new_narration_async.py` 生成视频片段
+
+- 🎥 **全量解说视频异步生成支持** (2026-01-24):
+  - **新增脚本**: `gen_new_narration_async.py`
+  - **功能**: 
+    - 遍历章节目录下所有 `chapter_xxx_image_xx` 图片
+    - 自动匹配对应的 `chapter_xxx_narration_xx.mp3` 音频时长
+    - 异步生成视频，生成的视频命名为 `chapter_xxx_video_xx.mp4`
+    - 移除音效匹配环节，专注视频画面生成
+  - **Prompt**: "画面有明显的动态效果，动作大一些 --ratio 9:16 --dur {duration}"
+  - **使用方法**: `python gen_new_narration_async.py data/xxx`
+
+- 🎨 **真人写实风格生图支持** (2026-01-24):
+  - **新增脚本**: `gen_image_async_v31.py`
+  - **功能**: 基于 `gen_image_async_v3.py` 修改，专用于生成**电影级写实摄影风格**的图片
+  - **风格描述**: "画面风格是电影级写实摄影风格，4k高清，真人质感，光影真实，细节丰富，如同高清晰度照片，电影镜头感"
+  - **底层引擎**: 继续使用火山引擎 Ark SDK (doubao-seedream-3-0-t2i-250415模型)
+  - **使用方法**: `python gen_image_async_v31.py data/xxx`
+
+- 🔧 **脚本生成验证逻辑优化** (2026-01-04):
+  - **问题修复**: 修复 `gen_script.py` 中因 `chapter_title`、`scene_id` 等非核心字段缺失导致的生成失败
+  - **逻辑优化**: 
+    - 宽松验证模式：只保留核心字段 (`scenes`) 的强制检查
+    - 智能自动填充：
+      - `chapter_title` 缺失 -> 自动生成 "第X章"
+      - `scene_id` 缺失 -> 优先复用 `scene_num`，否则使用场景索引
+      - `chapter_style` 缺失 -> 默认 "通用"
+      - `characters` 缺失 -> 默认空列表
+    - Prompt优化：同步更新 `narration_prompt.j2` 示例，明确 `scene_id` 字段
+    - 提升生成成功率，大幅减少因格式微小差异导致的重试
+  - **影响文件**: `video_scripts/20251124v1/gen_script.py`, `video_scripts/20251124v1/narration_prompt.j2`
+
 - 🎬 **视频Prompt增强** (2025-11-27):
   - **功能增强**: 支持在解说脚本中生成专门的视频Prompt，用于生成高质量的视频分镜
   - **文件更新**:
